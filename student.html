@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>بوابة المتابعة الذكية</title>
+    <style>
+        :root { --primary: #1565c0; --bg: #f4f6f9; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: var(--bg); color: #333; margin: 0; padding: 0; }
+        .login-section { display: flex; justify-content: center; align-items: center; min-height: 100vh; background: linear-gradient(135deg, #1565c0, #1976d2); padding: 20px; }
+        .login-card { background: white; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); width: 100%; max-width: 400px; text-align: center; }
+        .input-field { width: 100%; padding: 12px; margin: 10px 0; border: 2px solid #e0e0e0; border-radius: 10px; box-sizing: border-box; font-family: inherit; }
+        .btn-submit { background: var(--primary); color: white; border: none; padding: 15px; border-radius: 10px; font-weight: bold; cursor: pointer; width: 100%; margin-top: 10px; }
+        .dashboard { display: none; padding: 20px; max-width: 800px; margin: 0 auto; }
+        .pay-box { background: #e8f5e9; border: 2px dashed #2e7d32; border-radius: 15px; padding: 15px; margin-bottom: 20px; text-align: center; }
+        .att-row { display: flex; justify-content: space-between; padding: 12px; border-bottom: 1px solid #f0f0f0; font-size: 13px; flex-wrap: wrap; gap: 5px; background:white; margin-bottom:5px; border-radius:8px;}
+        .exam-badge { background:#fff8e1; color:#f57f17; padding:2px 5px; border-radius:4px; font-weight:bold; font-size:11px; }
+    </style>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+</head>
+<body>
+
+    <!-- الدخول والتسجيل -->
+    <div class="login-section" id="loginPage">
+        <div class="login-card">
+            <h2 style="color:var(--primary); margin:0 0 5px 0;">بوابة المتابعة 🎓</h2>
+            <input type="text" id="loginQRCode" class="input-field" placeholder="كود كارت الـ QR">
+            
+            <div id="newStudentFields" style="display:none; border-top:2px dashed #eee; padding-top:15px; margin-top:10px;">
+                <p style="color:#c62828; font-size:13px; font-weight:bold;">سجل بياناتك لاختيار مجموعتك:</p>
+                <input type="text" id="s-name" class="input-field" placeholder="اسم الطالب بالكامل">
+                <input type="tel" id="s-parent" class="input-field" placeholder="رقم ولي الأمر">
+                <select id="s-stage-select" class="input-field" onchange="fetchGroups()"><option value="">اختر المرحلة الدراسية</option><option value="أولى ثانوي">أولى ثانوي</option><option value="تانية ثانوي">تانية ثانوي</option><option value="تالتة ثانوي">تالتة ثانوي</option></select>
+                <select id="s-group-select" class="input-field" style="display:none;"><option value="">اختر المجموعة المتاحة</option></select>
+            </div>
+            <button class="btn-submit" id="btnAction" onclick="checkOrRegisterStudent()">تسجيل الدخول للملف 🚀</button>
+        </div>
+    </div>
+
+    <!-- لوحة الطالب -->
+    <div class="dashboard" id="dashboardPage">
+        <!-- قسم دفع الإنستا باي الجديد -->
+        <div class="pay-box" id="instaPaySection" style="display:none;">
+            <h3 style="color:#2e7d32; margin-top:0;">💳 سداد الاشتراك الأونلاين</h3>
+            <p style="font-size:13px;">رقم إنستا باي للمستر: <b id="ins-num">---</b></p>
+            <input type="number" id="pay-req-amount" class="input-field" placeholder="المبلغ اللي حولته (ج)" style="width:50%; margin:0 auto 10px;">
+            <button class="btn-submit" style="background:#2e7d32; width:auto; padding:10px 20px;" onclick="requestPaymentApproval()">إرسال الطلب للمستر</button>
+            <button class="btn-submit" id="btn-wa-proof" style="background:#25D366; width:auto; padding:10px 20px; display:none;" onclick="sendWhatsAppProof()">إرسال إيصال التحويل (واتساب)</button>
+        </div>
+
+        <div class="att-box">
+            <h3 style="margin:0 0 15px 0; color:var(--primary);">📊 التقرير الشامل (حضور، درجات، امتحانات)</h3>
+            <div id="history-container"></div>
+        </div>
+    </div>
+
+    <script>
+        const firebaseConfig = { apiKey: "AIzaSyDMSgwl4HHBMW5JkfwwkWlrf8GqXeDtYFI", databaseURL: "https://modarespro-default-rtdb.firebaseio.com", projectId: "modarespro" };
+        firebase.initializeApp(firebaseConfig); const db = firebase.database();
+        let currentTeacherPhone = "010xxxxxxxxx"; // اكتبي هنا رقم المستر الثابت اللي هيشتغل عليه السيستم
+        let currentQRCode = ""; let teacherWa = "";
+        
+        let myDeviceId = localStorage.getItem('modares_device_id');
+        if (!myDeviceId) { myDeviceId = 'DEV-' + Math.random().toString(36).substr(2, 9); localStorage.setItem('modares_device_id', myDeviceId); }
+
+        window.onload = function() {
+            const urlParams = new URLSearchParams(window.location.search); const cardCode = urlParams.get('code'); const tPhone = urlParams.get('tphone');
+            if(tPhone) currentTeacherPhone = tPhone; // لو جاي من الكارت هياخد الرقم أوتوماتيك
+            if(cardCode) { document.getElementById('loginQRCode').value = cardCode; checkOrRegisterStudent(); }
+        }
+
+        // دالة الفلترة الذكية للمجموعات بناءً على المرحلة
+        window.fetchGroups = function() {
+            const stage = document.getElementById('s-stage-select').value;
+            db.ref(`teachers/${currentTeacherPhone}/schedule`).once('value').then(snap => {
+                const gSelect = document.getElementById('s-group-select'); gSelect.innerHTML = '<option value="">اختر المجموعة המتاحة</option>';
+                let found = false;
+                snap.forEach(child => { const g = child.val(); if(g.stage === stage) { gSelect.innerHTML += `<option value="${g.name}">${g.name}</option>`; found = true; } });
+                gSelect.style.display = found ? 'block' : 'none';
+            });
+        }
+
+        function checkOrRegisterStudent() {
+            const qrCode = document.getElementById('loginQRCode').value.trim().toUpperCase(); if(!qrCode) return;
+            db.ref(`teachers/${currentTeacherPhone}/students/${qrCode}`).once('value').then(snap => {
+                if(snap.exists()) {
+                    let st = snap.val();
+                    if(st.deviceId && st.deviceId !== myDeviceId) return alert("⚠️ الحساب مسجل على موبايل آخر! تواصل مع المساعد لفك الحظر.");
+                    db.ref(`teachers/${currentTeacherPhone}/students/${qrCode}`).update({ deviceId: myDeviceId });
+                    currentQRCode = qrCode; loadStudentDashboard(st);
+                } else {
+                    if(document.getElementById('newStudentFields').style.display === 'none') { document.getElementById('newStudentFields').style.display = 'block'; }
+                    else {
+                        const name = document.getElementById('s-name').value; const parent = document.getElementById('s-parent').value; const group = document.getElementById('s-group-select').value;
+                        if(!name || !group) return alert("أكمل البيانات واختر المجموعة!");
+                        const newData = { name, parentPhone: parent, groupName: group, qrCode, walletBalance: 0, attendanceCount: 0, deviceId: myDeviceId };
+                        db.ref(`teachers/${currentTeacherPhone}/students/${qrCode}`).set(newData).then(() => { currentQRCode = qrCode; loadStudentDashboard(newData); });
+                    }
+                }
+            });
+        }
+
+        function loadStudentDashboard(data) {
+            document.getElementById('loginPage').style.display = 'none'; document.getElementById('dashboardPage').style.display = 'block';
+            
+            // سحب إعدادات الدفع للمدرس
+            db.ref(`teachers/${currentTeacherPhone}/paymentSettings`).once('value').then(snap => {
+                if(snap.exists() && snap.val().instaPay) {
+                    document.getElementById('instaPaySection').style.display = 'block';
+                    document.getElementById('ins-num').innerText = snap.val().instaPay;
+                    if(snap.val().waPay) { teacherWa = snap.val().waPay; document.getElementById('btn-wa-proof').style.display = 'inline-block'; }
+                }
+            });
+
+            const container = document.getElementById('history-container'); container.innerHTML = '';
+            if(data.attendanceLog) {
+                Object.values(data.attendanceLog).reverse().forEach(h => {
+                    let examHTML = h.examScore ? `<br><span class="exam-badge">🏆 امتحان: ${h.examScore}/${h.examMax} (${h.examNotes})</span>` : '';
+                    let handoutHTML = h.handoutReceived ? ` | 📚 استلم مذكرة` : '';
+                    container.innerHTML += `<div class="att-row">
+                        <span style="font-weight:bold;">📅 ${h.date}</span>
+                        <span style="color:${h.status==='غياب'?'red':'green'}; font-weight:bold;">● ${h.status}</span>
+                        <span>📝 واجب: ${h.hwScore}/10 | 🗣️ شفوي: ${h.oralScore}/10 ${handoutHTML}</span>
+                        <div style="width:100%; margin-top:5px; font-size:11px; color:gray;">${h.payStatus} ${examHTML}</div>
+                    </div>`;
+                });
+            } else { container.innerHTML = '<p style="text-align:center;">لا يوجد حصص مسجلة.</p>'; }
+        }
+
+        window.requestPaymentApproval = function() {
+            const amt = document.getElementById('pay-req-amount').value; if(!amt) return alert("اكتب المبلغ!");
+            db.ref(`teachers/${currentTeacherPhone}/pendingPayments`).push({ qrCode: currentQRCode, studentName: document.getElementById('st-name')?.innerText || 'طالب', amount: amt, date: new Date().toLocaleDateString('ar-EG'), type: 'إنستا باي' }).then(() => alert("⏳ تم إرسال الطلب، في انتظار تأكيد المستر!"));
+        }
+
+        window.sendWhatsAppProof = function() {
+            const amt = document.getElementById('pay-req-amount').value || 'مبلغ مالي';
+            let msg = `أهلاً يا مستر، أنا الطالب صاحب الكود ${currentQRCode}، حولت ${amt} جنيه على إنستا باي وده إيصال التحويل.`;
+            window.open(`https://wa.me/2${teacherWa}?text=${encodeURIComponent(msg)}`, '_blank');
+        }
+    </script>
+</body>
+</html>
